@@ -1,5 +1,12 @@
-/* MONOPOSTO PIT WALL — application shell service worker (Milestone 1) */
-const VERSION = 'mpw-shell-v1';
+/* MONOPOSTO PIT WALL — application shell service worker (Milestone 1.1)
+ *
+ * Only static shell assets are cached: the app routes, the manifest and the
+ * icons. Private race data is never cached: every /api/ request (local mode
+ * state, actions, SSE stream) is skipped, and so is any cross-origin request
+ * (the Supabase REST, Auth and Realtime endpoints). An offline page load can
+ * therefore never show a cached room, a cached code or cached telemetry.
+ */
+const VERSION = 'mpw-shell-v2';
 const SHELL = ['/', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png'];
 
 self.addEventListener('install', (event) => {

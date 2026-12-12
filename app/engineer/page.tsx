@@ -79,8 +79,18 @@ export default function EngineerPage() {
             </PanelBody>
           </Panel>
 
-          {pit.status === 'offline' ? (
-            <ErrorBanner tone="caution" message="Link lost. Reconnecting automatically — values may be stale." />
+          {pit.status === 'offline' || pit.status === 'reconnecting' ? (
+            <ErrorBanner
+              tone="caution"
+              message={
+                pit.status === 'offline'
+                  ? 'Offline. No live sync. Values on screen are the last received ones.'
+                  : 'Link lost. Reconnecting — values may be stale until the link returns.'
+              }
+            />
+          ) : null}
+          {pit.status === 'unauthorized' ? (
+            <ErrorBanner tone="caution" message="Access denied. Sign in again to reopen the room." />
           ) : null}
           <ErrorBanner message={pit.error} onDismiss={pit.clearError} />
 

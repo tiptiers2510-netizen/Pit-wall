@@ -23,5 +23,16 @@ export function getSupabaseBrowserClient(): SupabaseClient {
     },
     realtime: { params: { eventsPerSecond: 10 } },
   });
+
+  // Private channels are authorised by the access token. Realtime keeps the
+  // token it was given, so a refreshed token must be pushed again or the
+  // channel is rejected after the first hour.
+  client.auth.onAuthStateChange((event, session) => {
+    if (event === 'TOKEN_REFRESHED' || event === 'SIGNED_IN') {
+      const token = session?.access_token;
+      if (token) client?.realtime.setAuth(token);
+    }
+  });
+
   return client;
 }

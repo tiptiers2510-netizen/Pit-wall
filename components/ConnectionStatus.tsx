@@ -5,10 +5,17 @@ import type { ConnectionStatus as Status, ParticipantState, Role } from '@/lib/d
 
 const LABEL: Record<Status, string> = {
   connecting: 'CONNECTING',
-  online: 'LINK ONLINE',
-  offline: 'LINK LOST',
+  online: 'CONNECTED',
+  reconnecting: 'RECONNECTING',
+  offline: 'DISCONNECTED',
   unauthorized: 'ACCESS DENIED',
 };
+
+function toneOf(status: Status): 'ok' | 'caution' | 'critical' {
+  if (status === 'online') return 'ok';
+  if (status === 'connecting' || status === 'reconnecting') return 'caution';
+  return 'critical';
+}
 
 export function ConnectionStatus({
   status,
@@ -28,13 +35,10 @@ export function ConnectionStatus({
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
       <span className="inline-flex items-center gap-1.5">
         <SignalBars
-          level={status === 'online' ? 3 : status === 'connecting' ? 2 : 1}
-          tone={status === 'online' ? 'ok' : status === 'connecting' ? 'caution' : 'critical'}
+          level={status === 'online' ? 3 : status === 'offline' || status === 'unauthorized' ? 1 : 2}
+          tone={toneOf(status)}
         />
-        <Badge
-          tone={status === 'online' ? 'ok' : status === 'connecting' ? 'caution' : 'critical'}
-          dot
-        >
+        <Badge tone={toneOf(status)} dot>
           {LABEL[status]}
         </Badge>
       </span>

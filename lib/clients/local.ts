@@ -48,6 +48,7 @@ export function createLocalPitWallClient(membership: RoomMembership): PitWallCli
   let source: EventSource | null = null;
   let latest: RoomSnapshot | null = null;
   let currentStatus: ConnectionStatus = 'connecting';
+  let streamErrors = 0;
 
   const emit = (snapshot: RoomSnapshot) => {
     latest = snapshot;
@@ -70,20 +71,41 @@ export function createLocalPitWallClient(membership: RoomMembership): PitWallCli
     eventSource.addEventListener('state', (event) => {
       const message = event as MessageEvent<string>;
       try {
+        streamErrors = 0;
         emit(JSON.parse(message.data) as RoomSnapshot);
         setStatus('online');
       } catch {
         /* ignore malformed frame, next frame will correct it */
       }
     });
-    eventSource.onopen = () => setStatus('online');
-    eventSource.onerror = () => setStatus('offline');
+    eventSource.onopen = () => {
+      streamErrors = 0;
+      setStatus('online');
+    };
+    // EventSource retries by itself. A few retries are normal (server restart,
+    // wifi switch); a repeated failure, or no network, is reported as offline
+    // so the screen never claims a live link it does not have.
+    eventSource.onerror = () => {
+      streamErrors += 1;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        setStatus('offline');
+        return;
+      }
+      setStatus(streamErrors >= 3 ? 'offline' : 'reconnecting');
+    };
   };
 
   const closeStream = () => {
     source?.close();
     source = null;
     setStatus('offline');
+  };
+
+  /** Drop the current stream and open a fresh one (after a network change). */
+  const restartStream = () => {
+    source?.close();
+    source = null;
+    openStream();
   };
 
   return {
@@ -98,6 +120,21 @@ export function createLocalPitWallClient(membership: RoomMembership): PitWallCli
         onStatus(currentStatus);
       }
       if (latest) onState(latest);
+
+      // A device that loses its link must not keep showing CONNECTED, even if
+      // the open stream has not failed yet.
+      const onBrowserOffline = () => setStatus('offline');
+      const onBrowserOnline = () => {
+        setStatus('reconnecting');
+        // A socket that died while the device was offline may never recover
+        // on its own, so open a new one.
+        restartStream();
+      };
+      if (typeof window !== 'undefined') {
+        window.addEventListener('offline', onBrowserOffline);
+        window.addEventListener('online', onBrowserOnline);
+      }
+
       openStream();
 
       let active = true;
@@ -106,6 +143,10 @@ export function createLocalPitWallClient(membership: RoomMembership): PitWallCli
         active = false;
         stateListeners.delete(onState);
         if (onStatus) statusListeners.delete(onStatus);
+        if (typeof window !== 'undefined') {
+          window.removeEventListener('offline', onBrowserOffline);
+          window.removeEventListener('online', onBrowserOnline);
+        }
         if (stateListeners.size === 0) closeStream();
       };
     },

@@ -96,6 +96,10 @@ function client(): SupabaseClient {
   return getSupabaseBrowserClient();
 }
 
+function browserOffline(): boolean {
+  return typeof navigator !== 'undefined' && navigator.onLine === false;
+}
+
 async function requireUserId(): Promise<string> {
   const supabase = client();
   const { data, error } = await supabase.auth.getUser();
@@ -307,6 +311,8 @@ export function createSupabasePitWallClient(membership: RoomMembership): PitWall
   };
 
   async function openChannel(userId: string): Promise<void> {
+    // One channel per client. A second subscribe must not create a duplicate.
+    if (channel) return;
     const supabase = client();
     const { data } = await supabase.auth.getSession();
     const accessToken = data.session?.access_token;
@@ -358,13 +364,19 @@ export function createSupabasePitWallClient(membership: RoomMembership): PitWall
 
     realtimeChannel.subscribe((status) => {
       if (status === 'SUBSCRIBED') {
-        setStatus('online');
+        // Also reached after an automatic re-join, so reload to drop any
+        // change that happened while the socket was down.
+        setStatus(browserOffline() ? 'offline' : 'online');
         void realtimeChannel.track({ role, online: true, joined_at: new Date().toISOString() });
         scheduleReload();
       } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
-        setStatus('offline');
+        // Supabase Realtime retries the join with backoff; report that state
+        // instead of claiming the link is gone for good.
+        setStatus(browserOffline() ? 'offline' : 'reconnecting');
       } else if (status === 'CLOSED') {
         setStatus('offline');
+      } else {
+        setStatus('connecting');
       }
     });
 
@@ -382,9 +394,19 @@ export function createSupabasePitWallClient(membership: RoomMembership): PitWall
       stateListeners.add(onState);
       if (onStatus) {
         statusListeners.add(onStatus);
-        onStatus(latest ? 'online' : 'connecting');
+        onStatus(browserOffline() ? 'offline' : latest ? 'online' : 'connecting');
       }
       if (latest) onState(latest);
+
+      // The device link and the realtime link are different things. Report
+      // the device state at once, so a phone with no signal never shows a
+      // live channel.
+      const onOffline = () => setStatus('offline');
+      const onOnline = () => setStatus('reconnecting');
+      if (typeof window !== 'undefined') {
+        window.addEventListener('offline', onOffline);
+        window.addEventListener('online', onOnline);
+      }
 
       let active = true;
       void (async () => {
@@ -396,7 +418,8 @@ export function createSupabasePitWallClient(membership: RoomMembership): PitWall
           await openChannel(userId);
         } catch (error) {
           if (!active) return;
-          setStatus('offline');
+          const message = error instanceof Error ? error.message : '';
+          setStatus(/sign in|session|jwt|token/i.test(message) ? 'unauthorized' : 'offline');
           console.error('[pit-wall] subscribe failed', error);
         }
       })();
@@ -406,6 +429,10 @@ export function createSupabasePitWallClient(membership: RoomMembership): PitWall
         stateListeners.delete(onState);
         if (onStatus) statusListeners.delete(onStatus);
         if (reloadTimer) clearTimeout(reloadTimer);
+        if (typeof window !== 'undefined') {
+          window.removeEventListener('offline', onOffline);
+          window.removeEventListener('online', onOnline);
+        }
         if (channel) {
           const closing = channel;
           channel = null;
@@ -441,12 +468,15 @@ export function createSupabasePitWallClient(membership: RoomMembership): PitWall
           await supabase.from('race_events').insert({
             room_id: roomId,
             type: 'session_started',
-            actor_role: actor,
+            actor_role: 'driver',
             message: action.totalLaps
               ? `Session started. ${action.totalLaps} laps planned.`
               : 'Session started.',
           });
-          await supabase.from('rooms').update({ status: 'live' }).eq('id', roomId);
+          // Column privilege limits this to `status` and `ended_at`.
+          await throwing(
+            supabase.from('rooms').update({ status: 'live' }).eq('id', roomId).select('id').single(),
+          );
           break;
         }
         case 'end_session': {
@@ -464,9 +494,17 @@ export function createSupabasePitWallClient(membership: RoomMembership): PitWall
             room_id: roomId,
             session_id: sessionId,
             type: 'session_ended',
-            actor_role: actor,
+            actor_role: 'driver',
             message: `Session ended on lap ${latest?.session?.telemetry.lap ?? 'N/A'}.`,
           });
+          await throwing(
+            supabase
+              .from('rooms')
+              .update({ status: 'closed', ended_at: new Date().toISOString() })
+              .eq('id', roomId)
+              .select('id')
+              .single(),
+          );
           break;
         }
         case 'telemetry': {
@@ -486,19 +524,25 @@ export function createSupabasePitWallClient(membership: RoomMembership): PitWall
           await throwing(
             supabase.from('race_sessions').update(update).eq('id', session.id).select('id').single(),
           );
-          await supabase.from('telemetry_snapshots').insert({
-            room_id: roomId,
-            session_id: session.id,
-            source: 'MANUAL',
-            lap: next.lap,
-            total_laps: next.totalLaps,
-            position: next.position,
-            compound: next.compound,
-            tyre_wear_pct: next.wearPct,
-            gap_ahead_s: next.gapAheadS,
-            gap_leader_s: next.gapLeaderS,
-            recorded_by_role: actor,
-          });
+          await throwing(
+            supabase
+              .from('telemetry_snapshots')
+              .insert({
+                room_id: roomId,
+                session_id: session.id,
+                source: 'MANUAL',
+                lap: next.lap,
+                total_laps: next.totalLaps,
+                position: next.position,
+                compound: next.compound,
+                tyre_wear_pct: next.wearPct,
+                gap_ahead_s: next.gapAheadS,
+                gap_leader_s: next.gapLeaderS,
+                recorded_by_role: 'driver',
+              })
+              .select('id')
+              .single(),
+          );
           if (patch.compound && patch.compound !== session.telemetry.compound) {
             await supabase.from('race_events').insert({
               room_id: roomId,
@@ -510,51 +554,40 @@ export function createSupabasePitWallClient(membership: RoomMembership): PitWall
           }
           break;
         }
+        // Pit control runs through one checked database function. It sets the
+        // status, writes the event and the strategy row in one transaction,
+        // and derives the actor role server-side.
         case 'request_pit': {
-          const session = latest?.session;
-          if (!session) throw new Error('No live session.');
-          await supabase.from('race_sessions').update({ pit_status: 'requested' }).eq('id', session.id);
-          await supabase.from('strategy_recommendations').insert({
-            room_id: roomId,
-            session_id: session.id,
-            author_role: actor,
-            action: 'PIT_NOW',
-            note: action.note?.trim() || 'Pit request sent from the car.',
-            status: 'open',
-          });
-          await supabase.from('race_events').insert({
-            room_id: roomId,
-            session_id: session.id,
-            type: 'pit_requested',
-            actor_role: actor,
-            message: action.note?.trim() ? `Pit requested: ${action.note.trim()}` : 'Pit requested from the car.',
-          });
+          if (latest?.session?.status !== 'live') throw new Error('No live session.');
+          await throwing(
+            supabase.rpc('set_pit_status', {
+              p_room_id: roomId,
+              p_status: 'requested',
+              p_note: action.note?.trim() || null,
+            }),
+          );
           break;
         }
         case 'record_pit_stop': {
-          const session = latest?.session;
-          if (!session) throw new Error('No live session.');
-          await supabase.from('race_sessions').update({ pit_status: 'done' }).eq('id', session.id);
-          await supabase.from('race_events').insert({
-            room_id: roomId,
-            session_id: session.id,
-            type: 'pit_stop_recorded',
-            actor_role: actor,
-            message: `Pit stop recorded on lap ${session.telemetry.lap ?? 'N/A'}.${action.note?.trim() ? ` ${action.note.trim()}` : ''}`,
-          });
+          if (latest?.session?.status !== 'live') throw new Error('No live session.');
+          await throwing(
+            supabase.rpc('set_pit_status', {
+              p_room_id: roomId,
+              p_status: 'done',
+              p_note: action.note?.trim() || null,
+            }),
+          );
           break;
         }
         case 'set_pit_status': {
-          const session = latest?.session;
-          if (!session) throw new Error('No live session.');
-          await supabase.from('race_sessions').update({ pit_status: action.status }).eq('id', session.id);
-          await supabase.from('race_events').insert({
-            room_id: roomId,
-            session_id: session.id,
-            type: 'pit_status_changed',
-            actor_role: actor,
-            message: `Pit status set to ${action.status.toUpperCase()}.`,
-          });
+          if (latest?.session?.status !== 'live') throw new Error('No live session.');
+          await throwing(
+            supabase.rpc('set_pit_status', {
+              p_room_id: roomId,
+              p_status: action.status,
+              p_note: null,
+            }),
+          );
           break;
         }
         case 'radio': {

@@ -74,6 +74,16 @@ export default function RacePage() {
           </Panel>
 
           <ErrorBanner message={pit.error} onDismiss={pit.clearError} />
+          {pit.status === 'offline' || pit.status === 'reconnecting' ? (
+            <ErrorBanner
+              tone="caution"
+              message={
+                pit.status === 'offline'
+                  ? 'Offline. No live sync. This page shows the last received values.'
+                  : 'Link lost. Reconnecting — values may be stale until the link returns.'
+              }
+            />
+          ) : null}
 
           {!session ? (
             <Panel>

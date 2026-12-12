@@ -145,4 +145,9 @@ export interface PitWallClient {
   dispatch(action: PitWallAction): Promise<void>;
 }
 
-export type ConnectionStatus = 'connecting' | 'online' | 'offline' | 'unauthorized';
+export type ConnectionStatus =
+  | 'connecting'
+  | 'online'
+  | 'reconnecting'
+  | 'offline'
+  | 'unauthorized';

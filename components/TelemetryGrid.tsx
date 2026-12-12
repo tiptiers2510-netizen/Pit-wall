@@ -34,7 +34,11 @@ export function TelemetryGrid({
           value={formatInt(telemetry?.lap ?? null)}
           unit={telemetry?.totalLaps ? `/ ${telemetry.totalLaps}` : undefined}
         />
-        <Stat label="POS" value={formatInt(telemetry?.position ?? null)} unit="P" />
+        <Stat
+          label="POS"
+          value={formatInt(telemetry?.position ?? null)}
+          unit={telemetry?.position != null ? 'P' : undefined}
+        />
         <div className="flex flex-col justify-between gap-1 px-3 py-2.5">
           <span className="text-2xs font-medium uppercase tracking-label text-dim">TYRE</span>
           <span className="flex items-center gap-1.5">

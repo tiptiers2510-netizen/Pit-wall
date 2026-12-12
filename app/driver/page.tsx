@@ -63,11 +63,18 @@ export default function DriverPage() {
             </PanelBody>
           </Panel>
 
-          {pit.status === 'offline' ? (
+          {pit.status === 'offline' || pit.status === 'reconnecting' ? (
             <ErrorBanner
               tone="caution"
-              message="Link lost. The app reconnects automatically. Updates made while offline are not queued."
+              message={
+                pit.status === 'offline'
+                  ? 'Offline. No live sync. Shown values are the last known ones. Updates are not queued.'
+                  : 'Link lost. Reconnecting. Shown values may be stale until the link returns.'
+              }
             />
+          ) : null}
+          {pit.status === 'unauthorized' ? (
+            <ErrorBanner tone="caution" message="Access denied. Sign in again to reopen the room." />
           ) : null}
           <ErrorBanner message={pit.error} onDismiss={pit.clearError} />
 

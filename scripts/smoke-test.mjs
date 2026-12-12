@@ -122,6 +122,27 @@ async function main() {
   });
   check('engineer cannot start a session (403)', engineerStart.status === 403, `status ${engineerStart.status}`);
 
+  const engineerEnd = await post(`${BASE}/api/local/rooms/${code}/actions`, {
+    token: engineerToken,
+    action: { type: 'end_session' },
+  });
+  check('engineer cannot end a session (403)', engineerEnd.status === 403, `status ${engineerEnd.status}`);
+
+  const engineerPit = await post(`${BASE}/api/local/rooms/${code}/actions`, {
+    token: engineerToken,
+    action: { type: 'set_pit_status', status: 'requested' },
+  });
+  check('engineer cannot change pit status (403)', engineerPit.status === 403, `status ${engineerPit.status}`);
+
+  const forgedToken = await post(`${BASE}/api/local/rooms/${code}/actions`, {
+    token: 'forged-seat-token',
+    action: { type: 'radio', preset: 'PUSH', text: 'Impersonation attempt.' },
+  });
+  check('forged seat token cannot write radio (403)', forgedToken.status === 403, `status ${forgedToken.status}`);
+
+  const duplicateJoin = await post(`${BASE}/api/local/rooms/join`, { code });
+  check('duplicate join on a full room is rejected (409)', duplicateJoin.status === 409, `status ${duplicateJoin.status}`);
+
   const engineerTelemetry = await post(`${BASE}/api/local/rooms/${code}/actions`, {
     token: engineerToken,
     action: { type: 'telemetry', patch: { lap: 5 } },
@@ -191,6 +212,21 @@ async function main() {
   });
   check('unknown compound is rejected (400)', badCompound.status === 400, `status ${badCompound.status}`);
 
+  const badValues = [
+    { label: 'negative lap', patch: { lap: -1 } },
+    { label: 'position 0', patch: { position: 0 } },
+    { label: 'negative gap', patch: { gapAheadS: -2 } },
+    { label: 'non-numeric wear', patch: { wearPct: 'abc' } },
+    { label: 'fractional lap', patch: { lap: 3.5 } },
+  ];
+  for (const item of badValues) {
+    const result = await post(`${BASE}/api/local/rooms/${code}/actions`, {
+      token: driverToken,
+      action: { type: 'telemetry', patch: item.patch },
+    });
+    check(`invalid telemetry rejected: ${item.label} (400)`, result.status === 400, `status ${result.status}`);
+  }
+
   // ── radio + strategy ────────────────────────────────────────────────
   const radio = await post(`${BASE}/api/local/rooms/${code}/actions`, {
     token: engineerToken,
@@ -229,6 +265,17 @@ async function main() {
     action: { type: 'record_pit_stop' },
   });
   check('pit stop recorded', stop.body?.session?.pitStatus === 'done');
+
+  // ── reconnection ────────────────────────────────────────────────────
+  const reopened = sseReader(`${BASE}/api/local/rooms/${code}/stream?token=${engineerToken}`);
+  await reopened.ready;
+  const afterReconnect = await reopened.nextFrame();
+  check(
+    'a dropped stream reconnects and replays current state',
+    afterReconnect?.session?.pitStatus === 'done' && afterReconnect?.session?.telemetry?.lap === 3,
+    String(afterReconnect?.session?.pitStatus),
+  );
+  reopened.close();
 
   // ── presence / disconnect ───────────────────────────────────────────
   const engineerStream = sseReader(`${BASE}/api/local/rooms/${code}/stream?token=${engineerToken}`);

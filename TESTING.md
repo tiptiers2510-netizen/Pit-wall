@@ -3,6 +3,10 @@
 All results below were executed in this workspace on 12 December 2026.
 Nothing in this file is projected or assumed.
 
+> **Milestone 1.1 re-run** — sections 1–5 were executed again after the security
+> changes; the current numbers are in [§7](#7-milestone-11-re-run). 56 local-mode
+> assertions pass. Supabase mode is still **unverified by execution**.
+
 ## 1. Static checks
 
 | Command | Result |
@@ -113,9 +117,107 @@ engineer, race and landing screens. Findings fixed after review:
 npm install
 npm run typecheck && npm run lint && npm run build
 npm run start -- -p 3100
-BASE=http://127.0.0.1:3100 node scripts/smoke-test.mjs   # expect 46 passed, 0 failed
+BASE=http://127.0.0.1:3100 node scripts/smoke-test.mjs   # expect 56 passed, 0 failed
 ```
 
 For the browser test, run `npm run dev`, open `/room/create` in one tab and
 `/room/join` in a second (use a private window so the two seats do not share
 `localStorage`).
+
+## 7. Milestone 1.1 re-run
+
+Executed on 12 December 2026 in this workspace, after the security changes.
+
+### Static checks
+
+| Command | Result |
+| --- | --- |
+| `npx tsc --noEmit` | PASS, 0 errors (`strict`, `noUncheckedIndexedAccess`) |
+| `npx next lint` | PASS, 0 warnings, 0 errors |
+| `npm run build` | see §7.3 |
+
+### 7.1 Server integration test — LOCAL DEV MODE
+
+```bash
+BASE=http://127.0.0.1:3000 node scripts/smoke-test.mjs
+```
+
+Result: **56 passed, 0 failed.** The 46 Milestone 1 assertions still pass. Ten were
+added:
+
+| New assertion | Result |
+| --- | --- |
+| engineer cannot end a session → 403 | PASS |
+| engineer cannot change pit status → 403 | PASS |
+| forged seat token cannot write radio → 403 | PASS |
+| duplicate join on a full room → 409 | PASS |
+| invalid telemetry: negative lap → 400 | PASS |
+| invalid telemetry: position 0 → 400 | PASS |
+| invalid telemetry: negative gap → 400 | PASS |
+| invalid telemetry: non-numeric wear → 400 | PASS |
+| invalid telemetry: fractional lap → 400 | PASS |
+| dropped stream reconnects and replays current state | PASS |
+
+### 7.2 What these tests do and do not prove
+
+These assertions run against the LOCAL DEV MODE backend (`/api/local/*`). They prove the
+role rules, the validation and the SSE reconnect path of the local server. They do **not**
+exercise any Supabase policy, RPC or realtime channel: that code has no test here.
+
+### 7.3 Supabase mode
+
+Not executed. No Supabase project credentials exist in this environment, so neither the
+migrations nor the RLS policies nor the private realtime channels have been run. The
+security fixes in `0003_security_hardening.sql` are reviewed SQL, not verified SQL.
+
+To verify, run the migrations, repeat §7.1 with the build pointed at the project, then
+work through README §11 step by step. Open two browser profiles (two separate accounts)
+and check these directly:
+
+| Attack | Expected result |
+| --- | --- |
+| Engineer updates their `room_members` row (role → driver) | Permission denied (no write grant) |
+| Engineer updates `race_sessions` (lap, wear) | 0 rows changed, no data written |
+| Driver updates `rooms.engineer_id` or `rooms.code` | Permission denied (column not granted) |
+| Engineer inserts a `radio_messages` row with `sender_role = 'driver'` | Row-level security violation |
+| Engineer calls `set_pit_status()` | Error `Only the driver can change pit status.` |
+| Unauthenticated client subscribes to `room:<CODE>` | Channel error, no events |
+
+### 7.4 Browser test — two clients, connection states (LOCAL DEV MODE)
+
+Two independent browser contexts (separate `localStorage`, shared preview sign-in) at
+360 × 780 and 430 × 900, against the running dev server.
+
+| Check | Result |
+| --- | --- |
+| Driver creates a room through the UI; code shown (e.g. `49BELT`) | PASS |
+| Engineer joins from the second context → `/engineer` | PASS |
+| Both screens show `CONNECTED`; engineer shows `DRIVER ON` and `PEER CONNECTED` | PASS |
+| Driver starts the session; engineer shows `LIVE` without a reload | PASS |
+| Compound changed on the driver; the engineer's session log shows `TYRE CHANGED TO MEDIUM` | PASS |
+| Engineer sends `BOX THIS LAP`; it appears on the driver screen without a reload | PASS |
+| Engineer source label reads `MANUAL` | PASS |
+| Engineer network cut (`context.setOffline(true)`) → badge `DISCONNECTED` and the banner "Offline. No live sync. Values on screen are the last received ones." | PASS |
+| Network restored → badge returns to `CONNECTED`, banner gone, `DRIVER ON` again | PASS |
+| No horizontal overflow at 360 px (document scrollWidth 345) | PASS |
+
+Screenshots: `docs/screenshots/driver-360.png`, `engineer-430.png`,
+`engineer-offline-430.png`.
+
+Note on the offline test: Playwright's offline emulation fires the browser `offline`
+event, but `navigator.onLine` stays `true`. The first run showed the badge stuck on
+`CONNECTED`; the local client was then changed to listen for the browser `offline`
+event and to reopen the stream on `online`. The table above is the result after that
+change. This is local-mode evidence only — a real phone radio drop is still untested.
+
+### 7.5 Not tested
+
+| Item | Reason |
+| --- | --- |
+| Supabase auth, RLS, RPCs, realtime channels | No credentials |
+| Two physical Android phones on different networks | No devices available |
+| PWA install on a device | No device available |
+| `RECONNECTING` on a Supabase channel after a real drop | No Supabase credentials; only the local-mode equivalent was observed |
+| Android device install, touch ergonomics, keyboard | No device available |
+
+Nothing above is claimed as working.
