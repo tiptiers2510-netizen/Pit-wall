@@ -158,6 +158,24 @@ added:
 | invalid telemetry: fractional lap → 400 | PASS |
 | dropped stream reconnects and replays current state | PASS |
 
+Milestone 1.1.1 added four assertions: `session_started` event written with the session,
+`strategy card stored`, `strategy_logged` event written with the card, and `session_ended`
+event written with the end. Result after the 1.1.1 changes: **60 passed, 0 failed.**
+
+### 7.1b Write safety test — no server needed
+
+```bash
+npm run test:writes        # node scripts/write-safety-test.mjs
+```
+
+Result: **9 passed, 0 failed.** It reads `lib/clients/supabase.ts` and checks that every
+write to the database goes through `throwing()`, that every insert and update reads the
+written row back, that the five writes named in the 1.1.1 brief are all wrapped, and that
+no statement updates `pit_status` through the table.
+
+The check was tested against a broken copy of the file (the helper stripped from one
+write). It failed with `unwrapped at line 453`, so it does catch a regression.
+
 ### 7.2 What these tests do and do not prove
 
 These assertions run against the LOCAL DEV MODE backend (`/api/local/*`). They prove the
@@ -168,7 +186,15 @@ exercise any Supabase policy, RPC or realtime channel: that code has no test her
 
 Not executed. No Supabase project credentials exist in this environment, so neither the
 migrations nor the RLS policies nor the private realtime channels have been run. The
-security fixes in `0003_security_hardening.sql` are reviewed SQL, not verified SQL.
+security fixes in `0003_security_hardening.sql` and `0004_race_sessions_columns.sql` are
+reviewed SQL, not verified SQL.
+
+`supabase/tests/race_sessions_privileges.sql` checks the 0004 result in one run: 10 columns
+still writable, 6 columns not writable, `anon` with no `UPDATE`, no `DELETE`, the definer
+function present and callable only by `authenticated`, and the update policy in place. It
+raises an error if a check fails and prints `PIT WALL database checks passed: 20` when all
+pass. Run it in the Supabase SQL editor after the migrations. It reads the catalogue only;
+it cannot sign a user in, so the row tests below still need two accounts.
 
 To verify, run the migrations, repeat §7.1 with the build pointed at the project, then
 work through README §11 step by step. Open two browser profiles (two separate accounts)
@@ -181,6 +207,9 @@ and check these directly:
 | Driver updates `rooms.engineer_id` or `rooms.code` | Permission denied (column not granted) |
 | Engineer inserts a `radio_messages` row with `sender_role = 'driver'` | Row-level security violation |
 | Engineer calls `set_pit_status()` | Error `Only the driver can change pit status.` |
+| Driver updates `race_sessions.room_id`, `id`, `created_by`, `started_at` or `telemetry_source` | Permission denied for column (SQLSTATE 42501) |
+| Driver updates `race_sessions.pit_status` directly | Permission denied for column (SQLSTATE 42501) |
+| Driver updates `race_sessions.lap`, `compound`, `tyre_wear_pct`, gaps | Accepted; row and Realtime frame change |
 | Unauthenticated client subscribes to `room:<CODE>` | Channel error, no events |
 
 ### 7.4 Browser test — two clients, connection states (LOCAL DEV MODE)

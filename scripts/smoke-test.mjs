@@ -169,6 +169,10 @@ async function main() {
   });
   check('driver starts the session', start.status === 200, `status ${start.status}`);
   check('session is live', start.body?.session?.status === 'live');
+  check(
+    'session_started event written with the session',
+    Boolean(start.body?.events?.find((event) => event.type === 'session_started')),
+  );
 
   const startFrame = await stream.nextFrame();
   check('stream pushes the live session', startFrame?.session?.status === 'live');
@@ -246,6 +250,11 @@ async function main() {
     action: { type: 'strategy', action: 'EXTEND_STINT', note: 'Target lap 18.' },
   });
   check('engineer strategy call accepted', strategy.status === 200, `status ${strategy.status}`);
+  check('strategy card stored', strategy.body?.strategy?.[0]?.action === 'EXTEND_STINT');
+  check(
+    'strategy_logged event written with the card',
+    Boolean(strategy.body?.events?.find((event) => event.type === 'strategy_logged')),
+  );
 
   const driverStrategy = await post(`${BASE}/api/local/rooms/${code}/actions`, {
     token: driverToken,
@@ -300,6 +309,10 @@ async function main() {
   });
   check('driver ends the session', end.status === 200 && end.body?.session?.status === 'finished');
   check('lifecycle reports ended', end.body?.lifecycle === 'ended');
+  check(
+    'session_ended event written with the end',
+    Boolean(end.body?.events?.find((event) => event.type === 'session_ended')),
+  );
 
   const doubleEnd = await post(`${BASE}/api/local/rooms/${code}/actions`, {
     token: driverToken,

@@ -1,5 +1,6 @@
 node_modules
 .next
+*.zip
 out
 build
 .DS_Store

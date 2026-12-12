@@ -465,14 +465,20 @@ export function createSupabasePitWallClient(membership: RoomMembership): PitWall
               .select('id')
               .single(),
           );
-          await supabase.from('race_events').insert({
-            room_id: roomId,
-            type: 'session_started',
-            actor_role: 'driver',
-            message: action.totalLaps
-              ? `Session started. ${action.totalLaps} laps planned.`
-              : 'Session started.',
-          });
+          await throwing(
+            supabase
+              .from('race_events')
+              .insert({
+                room_id: roomId,
+                type: 'session_started',
+                actor_role: 'driver',
+                message: action.totalLaps
+                  ? `Session started. ${action.totalLaps} laps planned.`
+                  : 'Session started.',
+              })
+              .select('id')
+              .single(),
+          );
           // Column privilege limits this to `status` and `ended_at`.
           await throwing(
             supabase.from('rooms').update({ status: 'live' }).eq('id', roomId).select('id').single(),
@@ -490,13 +496,19 @@ export function createSupabasePitWallClient(membership: RoomMembership): PitWall
               .select('id')
               .single(),
           );
-          await supabase.from('race_events').insert({
-            room_id: roomId,
-            session_id: sessionId,
-            type: 'session_ended',
-            actor_role: 'driver',
-            message: `Session ended on lap ${latest?.session?.telemetry.lap ?? 'N/A'}.`,
-          });
+          await throwing(
+            supabase
+              .from('race_events')
+              .insert({
+                room_id: roomId,
+                session_id: sessionId,
+                type: 'session_ended',
+                actor_role: 'driver',
+                message: `Session ended on lap ${latest?.session?.telemetry.lap ?? 'N/A'}.`,
+              })
+              .select('id')
+              .single(),
+          );
           await throwing(
             supabase
               .from('rooms')
@@ -544,13 +556,19 @@ export function createSupabasePitWallClient(membership: RoomMembership): PitWall
               .single(),
           );
           if (patch.compound && patch.compound !== session.telemetry.compound) {
-            await supabase.from('race_events').insert({
-              room_id: roomId,
-              session_id: session.id,
-              type: 'compound_changed',
-              actor_role: actor,
-              message: `Tyre changed to ${patch.compound} on lap ${next.lap ?? 'N/A'}.`,
-            });
+            await throwing(
+              supabase
+                .from('race_events')
+                .insert({
+                  room_id: roomId,
+                  session_id: session.id,
+                  type: 'compound_changed',
+                  actor_role: actor,
+                  message: `Tyre changed to ${patch.compound} on lap ${next.lap ?? 'N/A'}.`,
+                })
+                .select('id')
+                .single(),
+            );
           }
           break;
         }
@@ -609,21 +627,35 @@ export function createSupabasePitWallClient(membership: RoomMembership): PitWall
           break;
         }
         case 'strategy': {
-          await supabase.from('strategy_recommendations').insert({
-            room_id: roomId,
-            session_id: latest?.session?.id ?? null,
-            author_role: actor,
-            action: action.action,
-            note: action.note.trim(),
-            status: 'open',
-          });
-          await supabase.from('race_events').insert({
-            room_id: roomId,
-            session_id: latest?.session?.id ?? null,
-            type: 'strategy_logged',
-            actor_role: actor,
-            message: `Strategy: ${action.action.replace(/_/g, ' ')}${action.note.trim() ? ` — ${action.note.trim()}` : ''}`,
-          });
+          // The card and its log line are one operation for the user: if the
+          // event write fails, the card must not be reported as logged.
+          await throwing(
+            supabase
+              .from('strategy_recommendations')
+              .insert({
+                room_id: roomId,
+                session_id: latest?.session?.id ?? null,
+                author_role: actor,
+                action: action.action,
+                note: action.note.trim(),
+                status: 'open',
+              })
+              .select('id')
+              .single(),
+          );
+          await throwing(
+            supabase
+              .from('race_events')
+              .insert({
+                room_id: roomId,
+                session_id: latest?.session?.id ?? null,
+                type: 'strategy_logged',
+                actor_role: actor,
+                message: `Strategy: ${action.action.replace(/_/g, ' ')}${action.note.trim() ? ` — ${action.note.trim()}` : ''}`,
+              })
+              .select('id')
+              .single(),
+          );
           break;
         }
         default:

@@ -8,6 +8,8 @@
     "start": "next start",
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
+    "test:writes": "node scripts/write-safety-test.mjs",
+    "test:smoke": "node scripts/smoke-test.mjs",
     "icons": "node scripts/make-icons.mjs"
   },
   "dependencies": {

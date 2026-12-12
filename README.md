@@ -285,6 +285,42 @@ select privilege_type, column_name
 - One channel per client: a second subscribe cannot create a duplicate subscription, and
   `removeChannel` runs on unmount.
 
+### 1.1.1 correction — `race_sessions` columns and write checks
+
+Two issues remained after 1.1.
+
+**1. `race_sessions` had a table-wide UPDATE grant.** `0003` cut `rooms` down to
+`(status, ended_at)` but left `race_sessions` open, so a driver could still rewrite
+`room_id`, `id`, `created_by`, `started_at` or `telemetry_source` with one PATCH.
+`0004_race_sessions_columns.sql` revokes `UPDATE` from `anon` and `authenticated`, then
+grants only the columns the driver workflow writes:
+
+`status`, `ended_at`, `lap`, `total_laps`, `position`, `compound`, `tyre_wear_pct`,
+`gap_ahead_s`, `gap_leader_s`, `updated_at`.
+
+`id`, `room_id`, `created_by`, `started_at` and `telemetry_source` carry no client grant,
+and neither does `pit_status`: it changes only inside `set_pit_status()`, which runs as
+`SECURITY DEFINER` and is driver-only.
+
+Privilege and policy work together. An update needs the column grant **and** a row that
+passes `race_sessions_update_driver` (`USING public.is_room_driver(room_id)`, `WITH CHECK`
+the same plus `telemetry_source = 'MANUAL'`). An engineer still fails the policy; a driver
+writing a protected column fails the privilege with SQLSTATE 42501. No column grant is
+needed for the RPC, because it runs with the owner's rights.
+
+Apply `0004` after `0003` (same steps as above; it is additive and idempotent).
+
+**2. Unchecked database writes.** Five writes ignored their error result, so a rejected
+write looked like a success: the `session_started`, `session_ended` and `compound_changed`
+event inserts, the `strategy_recommendations` insert and the `strategy_logged` event
+insert. All five now go through the same `throwing()` helper and read the written row back
+with `.select('id').single()`. A failed write now raises an error and the UI shows it; a
+missing log line can no longer be hidden by a success message.
+
+Check it with `npm run test:writes` (source check, no database) and
+`supabase/tests/race_sessions_privileges.sql` (runs in the Supabase SQL editor after the
+migrations).
+
 ## 11. Testing with two Android phones
 
 This is the target scenario. It needs Supabase mode: LOCAL DEV MODE keeps rooms in one
@@ -292,7 +328,7 @@ Node process and cannot work between two phones.
 
 1. Deploy the app over HTTPS (Vercel is enough) with both environment variables set. A
    plain-HTTP LAN address will not work for PWA install or auth redirects.
-2. Run all three migrations in the Supabase project.
+2. Run all four migrations in the Supabase project (0001 → 0004), in order.
 3. In Supabase **Authentication → URL Configuration**, set the site URL and add
    `https://<your-domain>/room/join` as a redirect URL.
 4. Phone A (driver): open the site, **Install app** from the Chrome menu, open
