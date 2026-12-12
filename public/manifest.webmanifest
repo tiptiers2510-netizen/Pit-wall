@@ -1,0 +1,39 @@
+{
+  "name": "Monoposto Pit Wall",
+  "short_name": "Pit Wall",
+  "description": "Driver and race engineer pit wall: shared room, manual telemetry and realtime engineer radio.",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "portrait",
+  "background_color": "#08090B",
+  "theme_color": "#08090B",
+  "categories": ["sports", "productivity", "utilities"],
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    { "name": "Driver dashboard", "url": "/driver" },
+    { "name": "Engineer dashboard", "url": "/engineer" },
+    { "name": "Join a room", "url": "/room/join" }
+  ]
+}
